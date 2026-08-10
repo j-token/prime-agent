@@ -122,8 +122,10 @@ import {
 	BUILTIN_SLASH_COMMANDS,
 	builtinSlashCommandTakesArgument,
 	isBuiltinSlashCommandName,
+	parseHarnessCommandOptions,
 	parseSlashCommand,
 	resolveBuiltinSlashCommandName,
+	resolveHarnessEntryReference,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -199,6 +201,7 @@ import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
 import { FEATURE_HINT_ANIMATION_INTERVAL_MS, FeatureHintComponent } from "./components/feature-hint.js";
 import { FooterComponent } from "./components/footer.js";
+import { HarnessSelectorComponent } from "./components/harness-selector.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
@@ -4692,6 +4695,11 @@ export class InteractiveMode {
 					await this.handleRlmMaxDepthCommand(commandArgs);
 					return;
 				}
+				if (commandName === "harness") {
+					this.editor.setText("");
+					await this.handleHarnessCommand(commandArgs);
+					return;
+				}
 				if (commandName === "session" && !commandArgs) {
 					this.echoLocalCommand(text);
 					await this.handleSessionCommand();
@@ -8840,6 +8848,51 @@ export class InteractiveMode {
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(theme.fg("dim", `Session name set: ${name}`), 1, 0));
 		this.ui.requestRender();
+	}
+
+	private async handleHarnessCommand(args: string): Promise<void> {
+		try {
+			const options = parseHarnessCommandOptions(args);
+			const entries = await this.agentConnection.listHarnessEntries();
+
+			if (options.action === "list") {
+				this.showSelector((done) => {
+					const selector = new HarnessSelectorComponent(entries, {
+						onToggle: async (entry, enabled) => {
+							const updated = await this.agentConnection.setHarnessEntryEnabled(
+								entry.kind,
+								entry.id,
+								enabled,
+								entry.scope,
+							);
+							this.showStatus(
+								`${updated.enabled ? "Enabled" : "Disabled"} ${updated.scope}:${updated.kind}:${updated.id}`,
+							);
+							return updated;
+						},
+						onCancel: () => {
+							done();
+							this.ui.requestRender();
+						},
+						onRender: () => this.ui.requestRender(),
+					});
+					return { component: selector, focus: selector.getList() };
+				});
+				return;
+			}
+
+			const target = resolveHarnessEntryReference(entries, options.reference!);
+			const enabled = options.action === "enable";
+			const updated = await this.agentConnection.setHarnessEntryEnabled(
+				target.kind,
+				target.id,
+				enabled,
+				target.scope,
+			);
+			this.showStatus(`${updated.enabled ? "Enabled" : "Disabled"} ${updated.scope}:${updated.kind}:${updated.id}`);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	private async handleRlmMaxDepthCommand(args: string): Promise<void> {
