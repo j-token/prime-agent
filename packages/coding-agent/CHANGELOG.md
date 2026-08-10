@@ -9,6 +9,11 @@
 - Added a Windows PowerShell installer (`irm .../install.ps1 | iex`) that verifies the release checksum, installs with npm, and can prepare the IPython runtime.
 - Added Windows support to the kernel bootstrap, installing uv with the official PowerShell installer and using the venv's `Scripts/python.exe` ([#663](https://github.com/PrimeIntellect-ai/prime-agent/pull/663) by [@skulitom](https://github.com/skulitom)).
 - Fixed the Windows PowerShell installer skipping required lifecycle scripts with npm versions that require explicit approvals.
+- Added a project harness scope stored in `<project>/.prime/agent/harness/`, selectable with `/refine --project`, `await refine.run(scope="project")`, and `rlm.harness.*(scope="project")`.
+- Added `contextFiles` settings to disable `AGENTS.md`/`CLAUDE.md` discovery, drop the global `AGENTS.md`, or stop walking above the project root, with `/settings` toggles for the first two.
+- Changed `rlmMaxDepth` to be read from project settings before global settings, and `/rlm-max-depth` to accept `--project` alongside `--global`.
+- Changed project settings, `SYSTEM.md`, and `APPEND_SYSTEM.md` to resolve against the project root, so running Prime Agent from a subdirectory uses the repository's configuration.
+- Changed the harness Python API from `global_=True` to `scope="local"|"project"|"global"` on `rlm.harness.*`, `rlm.get_harness_state()`, and `refine.run()`.
 
 ## [0.7.1] - 2026-08-07
 
