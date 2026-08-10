@@ -52,6 +52,12 @@ To install the beta built from the latest commit on `main`:
 curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh -s -- beta
 ```
 
+On Windows, install from PowerShell (see [Windows setup](docs/windows.md)):
+
+```powershell
+irm https://app.primeintellect.ai/prime-agent/install.ps1 | iex
+```
+
 Authenticate with an API key:
 
 ```bash
@@ -251,6 +257,10 @@ Use `/settings` to modify common options, or edit JSON files directly:
 |----------|-------|
 | `~/.prime/agent/settings.json` | Global (all projects) |
 | `.prime/agent/settings.json` | Project (overrides global) |
+
+Settings changed in the UI are saved to the global file by default. Switch the `Settings scope`
+entry in `/settings` (or set `settingsScope`) to `project` to keep this repository's model,
+theme, thinking level, and toggles in its own `.prime/agent/settings.json`.
 
 See [docs/settings.md](docs/settings.md) for all options.
 

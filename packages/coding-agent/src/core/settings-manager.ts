@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
-import { CONFIG_DIR_NAME, getAgentDir } from "../config.js";
+import { getAgentDir, getProjectConfigDir } from "../config.js";
 
 const RECENT_MODELS_LIMIT = 20;
 export const DEFAULT_IDLE_EVICTION_MINUTES = 90;
@@ -68,6 +68,13 @@ export interface BundledSkillsSettings {
 	websearch?: boolean; // default: true
 }
 
+/** Controls AGENTS.md / CLAUDE.md discovery. Set per project to keep unrelated instructions out. */
+export interface ContextFilesSettings {
+	enabled?: boolean; // default: true - load AGENTS.md/CLAUDE.md at all
+	global?: boolean; // default: true - include the agent dir's own AGENTS.md (e.g. ~/.prime/agent/AGENTS.md)
+	ancestors?: boolean; // default: true - include directories above the project root
+}
+
 export interface WarningSettings {
 	anthropicExtraUsage?: boolean; // default: true
 }
@@ -122,6 +129,8 @@ export type McpServerConfig =
 export interface Settings {
 	onboardingShown?: boolean;
 	onboardingCompleted?: boolean;
+	/** Where interactive settings changes are written. Default: "global". */
+	settingsScope?: SettingsScope;
 	defaultProvider?: string;
 	defaultModel?: string;
 	recentModels?: string[]; // "provider/id" keys, most-recently-used first
@@ -153,6 +162,7 @@ export interface Settings {
 	enableSkillCommands?: boolean; // default: true - register skills as /skill:name commands
 	bundledSkills?: BundledSkillsSettings; // Configure built-in skills shipped with Prime Agent
 	enableBuiltinSkills?: boolean; // default: true - load built-in skills shipped with prime-agent
+	contextFiles?: ContextFilesSettings; // Control AGENTS.md/CLAUDE.md discovery (global and project scoped)
 	terminal?: TerminalSettings;
 	images?: ImageSettings;
 	enabledModels?: string[]; // Model patterns for cycling (same format as --models CLI flag)
@@ -208,6 +218,20 @@ function deepMergeSettings(base: Settings, overrides: Settings): Settings {
 
 export type SettingsScope = "global" | "project";
 
+/**
+ * Settings that belong to the user rather than to one repository. They stay in
+ * the global file even when a project keeps its own settings, so onboarding,
+ * telemetry consent, the recent-model list, and the daemon-wide eviction policy
+ * are not answered again per checkout.
+ */
+const GLOBAL_ONLY_SETTINGS: ReadonlySet<keyof Settings> = new Set<keyof Settings>([
+	"onboardingShown",
+	"onboardingCompleted",
+	"recentModels",
+	"idleEvictionMinutes",
+	"telemetry",
+]);
+
 export interface SettingsStorage {
 	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void;
 }
@@ -223,7 +247,7 @@ export class FileSettingsStorage implements SettingsStorage {
 
 	constructor(cwd: string, agentDir: string) {
 		this.globalSettingsPath = join(agentDir, "settings.json");
-		this.projectSettingsPath = join(cwd, CONFIG_DIR_NAME, "settings.json");
+		this.projectSettingsPath = join(getProjectConfigDir(cwd), "settings.json");
 	}
 
 	private acquireLockSyncWithRetry(path: string): () => void {
@@ -654,14 +678,89 @@ export class SettingsManager {
 		return drained;
 	}
 
+	/** Scope that settings changed from the UI or a session are written to. */
+	getSettingsScope(): SettingsScope {
+		return this.settings.settingsScope === "project" ? "project" : "global";
+	}
+
+	/**
+	 * Persist the write scope in the project file so one repository can keep its
+	 * own settings while every other repository keeps using the global file.
+	 */
+	setSettingsScope(scope: SettingsScope): void {
+		const projectSettings = structuredClone(this.projectSettings);
+		projectSettings.settingsScope = scope;
+		this.markProjectModified("settingsScope");
+		this.saveProjectSettings(projectSettings);
+	}
+
+	private resolveWriteScope(field: keyof Settings): SettingsScope {
+		return GLOBAL_ONLY_SETTINGS.has(field) ? "global" : this.getSettingsScope();
+	}
+
+	/** Apply a mutation to one scope's settings and persist just the named fields. */
+	private writeScoped(
+		scope: SettingsScope,
+		fields: Array<keyof Settings | [keyof Settings, string]>,
+		mutate: (settings: Settings) => void,
+	): void {
+		if (scope === "project") {
+			const projectSettings = structuredClone(this.projectSettings);
+			mutate(projectSettings);
+			for (const field of fields) {
+				if (Array.isArray(field)) {
+					this.markProjectModified(field[0], field[1]);
+				} else {
+					this.markProjectModified(field);
+				}
+			}
+			this.saveProjectSettings(projectSettings);
+			return;
+		}
+
+		mutate(this.globalSettings);
+		for (const field of fields) {
+			if (Array.isArray(field)) {
+				this.markModified(field[0], field[1]);
+			} else {
+				this.markModified(field);
+			}
+		}
+		this.save();
+	}
+
+	private writeSetting<K extends keyof Settings>(
+		field: K,
+		value: Settings[K],
+		scope: SettingsScope = this.resolveWriteScope(field),
+	): void {
+		this.writeScoped(scope, [field], (settings) => {
+			settings[field] = value;
+		});
+	}
+
+	private writeNestedSetting<K extends keyof Settings>(
+		field: K,
+		nestedKey: string,
+		value: unknown,
+		scope: SettingsScope = this.resolveWriteScope(field),
+	): void {
+		this.writeScoped(scope, [[field, nestedKey]], (settings) => {
+			const current = settings[field];
+			const base =
+				typeof current === "object" && current !== null && !Array.isArray(current)
+					? (current as Record<string, unknown>)
+					: {};
+			(settings as Record<string, unknown>)[field] = { ...base, [nestedKey]: value };
+		});
+	}
+
 	getOnboardingShown(): boolean {
 		return this.settings.onboardingShown ?? this.settings.onboardingCompleted ?? false;
 	}
 
 	setOnboardingShown(shown: boolean): void {
-		this.globalSettings.onboardingShown = shown;
-		this.markModified("onboardingShown");
-		this.save();
+		this.writeSetting("onboardingShown", shown);
 	}
 
 	getSessionDir(): string | undefined {
@@ -687,22 +786,20 @@ export class SettingsManager {
 	}
 
 	setDefaultProvider(provider: string): void {
-		this.globalSettings.defaultProvider = provider;
-		this.markModified("defaultProvider");
-		this.save();
+		this.writeSetting("defaultProvider", provider);
 	}
 
 	setDefaultModel(modelId: string): void {
-		this.globalSettings.defaultModel = modelId;
-		this.markModified("defaultModel");
-		this.save();
+		this.writeSetting("defaultModel", modelId);
 	}
 
 	setDefaultModelAndProvider(provider: string, modelId: string): void {
-		this.globalSettings.defaultProvider = provider;
-		this.globalSettings.defaultModel = modelId;
-		this.markModified("defaultProvider");
-		this.markModified("defaultModel");
+		this.writeScoped(this.resolveWriteScope("defaultModel"), ["defaultProvider", "defaultModel"], (settings) => {
+			settings.defaultProvider = provider;
+			settings.defaultModel = modelId;
+		});
+		// The recent-model list is a user-level history, so it stays global even
+		// when the default model itself is stored with the project.
 		this.recordModelUseInternal(provider, modelId);
 		this.markModified("recentModels");
 		this.save();
@@ -723,9 +820,7 @@ export class SettingsManager {
 	}
 
 	setSteeringMode(mode: "all" | "one-at-a-time"): void {
-		this.globalSettings.steeringMode = mode;
-		this.markModified("steeringMode");
-		this.save();
+		this.writeSetting("steeringMode", mode);
 	}
 
 	getFollowUpMode(): "all" | "one-at-a-time" {
@@ -733,9 +828,7 @@ export class SettingsManager {
 	}
 
 	setFollowUpMode(mode: "all" | "one-at-a-time"): void {
-		this.globalSettings.followUpMode = mode;
-		this.markModified("followUpMode");
-		this.save();
+		this.writeSetting("followUpMode", mode);
 	}
 
 	getTheme(): string | undefined {
@@ -743,9 +836,7 @@ export class SettingsManager {
 	}
 
 	setTheme(theme: string): void {
-		this.globalSettings.theme = theme;
-		this.markModified("theme");
-		this.save();
+		this.writeSetting("theme", theme);
 	}
 
 	getDefaultThinkingLevel(): "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | undefined {
@@ -753,9 +844,7 @@ export class SettingsManager {
 	}
 
 	setDefaultThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"): void {
-		this.globalSettings.defaultThinkingLevel = level;
-		this.markModified("defaultThinkingLevel");
-		this.save();
+		this.writeSetting("defaultThinkingLevel", level);
 	}
 
 	getDefaultServiceTier(): ServiceTier {
@@ -763,19 +852,15 @@ export class SettingsManager {
 	}
 
 	setDefaultServiceTier(serviceTier: ServiceTier): void {
-		this.globalSettings.defaultServiceTier = serviceTier;
-		this.markModified("defaultServiceTier");
-		this.save();
+		this.writeSetting("defaultServiceTier", serviceTier);
 	}
 
-	getRlmMaxDepth(): number | undefined {
-		return this.globalSettings.rlmMaxDepth;
+	getRlmMaxDepth(scope: SettingsScope = "global"): number | undefined {
+		return scope === "project" ? this.projectSettings.rlmMaxDepth : this.globalSettings.rlmMaxDepth;
 	}
 
-	setRlmMaxDepth(maxDepth: number): void {
-		this.globalSettings.rlmMaxDepth = maxDepth;
-		this.markModified("rlmMaxDepth");
-		this.save();
+	setRlmMaxDepth(maxDepth: number, scope: SettingsScope = this.getSettingsScope()): void {
+		this.writeSetting("rlmMaxDepth", maxDepth, scope);
 	}
 
 	getIdleEvictionMinutes(): number | "off" {
@@ -788,9 +873,7 @@ export class SettingsManager {
 		if (value !== "off" && (!Number.isFinite(value) || value <= 0)) {
 			throw new Error("Idle eviction minutes must be a positive number or off");
 		}
-		this.globalSettings.idleEvictionMinutes = value;
-		this.markModified("idleEvictionMinutes");
-		this.save();
+		this.writeSetting("idleEvictionMinutes", value);
 	}
 
 	getTransport(): TransportSetting {
@@ -798,9 +881,7 @@ export class SettingsManager {
 	}
 
 	setTransport(transport: TransportSetting): void {
-		this.globalSettings.transport = transport;
-		this.markModified("transport");
-		this.save();
+		this.writeSetting("transport", transport);
 	}
 
 	getCompactionEnabled(): boolean {
@@ -808,12 +889,7 @@ export class SettingsManager {
 	}
 
 	setCompactionEnabled(enabled: boolean): void {
-		if (!this.globalSettings.compaction) {
-			this.globalSettings.compaction = {};
-		}
-		this.globalSettings.compaction.enabled = enabled;
-		this.markModified("compaction", "enabled");
-		this.save();
+		this.writeNestedSetting("compaction", "enabled", enabled);
 	}
 
 	getAgentTracesEnabled(): boolean {
@@ -821,12 +897,7 @@ export class SettingsManager {
 	}
 
 	setAgentTracesEnabled(enabled: boolean): void {
-		if (!this.globalSettings.agentTraces) {
-			this.globalSettings.agentTraces = {};
-		}
-		this.globalSettings.agentTraces.enabled = enabled;
-		this.markModified("agentTraces", "enabled");
-		this.save();
+		this.writeNestedSetting("agentTraces", "enabled", enabled);
 	}
 
 	getTelemetryEnabled(): boolean {
@@ -913,12 +984,7 @@ export class SettingsManager {
 	}
 
 	setRetryEnabled(enabled: boolean): void {
-		if (!this.globalSettings.retry) {
-			this.globalSettings.retry = {};
-		}
-		this.globalSettings.retry.enabled = enabled;
-		this.markModified("retry", "enabled");
-		this.save();
+		this.writeNestedSetting("retry", "enabled", enabled);
 	}
 
 	getRetrySettings(): { enabled: boolean; maxRetries: number; baseDelayMs: number } {
@@ -942,9 +1008,7 @@ export class SettingsManager {
 	}
 
 	setHideThinkingBlock(hide: boolean): void {
-		this.globalSettings.hideThinkingBlock = hide;
-		this.markModified("hideThinkingBlock");
-		this.save();
+		this.writeSetting("hideThinkingBlock", hide);
 	}
 
 	getShellPath(): string | undefined {
@@ -952,9 +1016,7 @@ export class SettingsManager {
 	}
 
 	setShellPath(path: string | undefined): void {
-		this.globalSettings.shellPath = path;
-		this.markModified("shellPath");
-		this.save();
+		this.writeSetting("shellPath", path);
 	}
 
 	getQuietStartup(): boolean {
@@ -962,9 +1024,7 @@ export class SettingsManager {
 	}
 
 	setQuietStartup(quiet: boolean): void {
-		this.globalSettings.quietStartup = quiet;
-		this.markModified("quietStartup");
-		this.save();
+		this.writeSetting("quietStartup", quiet);
 	}
 
 	getShellCommandPrefix(): string | undefined {
@@ -972,9 +1032,7 @@ export class SettingsManager {
 	}
 
 	setShellCommandPrefix(prefix: string | undefined): void {
-		this.globalSettings.shellCommandPrefix = prefix;
-		this.markModified("shellCommandPrefix");
-		this.save();
+		this.writeSetting("shellCommandPrefix", prefix);
 	}
 
 	getNpmCommand(): string[] | undefined {
@@ -982,9 +1040,7 @@ export class SettingsManager {
 	}
 
 	setNpmCommand(command: string[] | undefined): void {
-		this.globalSettings.npmCommand = command ? [...command] : undefined;
-		this.markModified("npmCommand");
-		this.save();
+		this.writeSetting("npmCommand", command ? [...command] : undefined);
 	}
 
 	getPackages(): PackageSource[] {
@@ -1077,9 +1133,7 @@ export class SettingsManager {
 	}
 
 	setEnableSkillCommands(enabled: boolean): void {
-		this.globalSettings.enableSkillCommands = enabled;
-		this.markModified("enableSkillCommands");
-		this.save();
+		this.writeSetting("enableSkillCommands", enabled);
 	}
 
 	getBundledSkills(): { websearch: boolean } {
@@ -1097,9 +1151,24 @@ export class SettingsManager {
 	}
 
 	setEnableBuiltinSkills(enabled: boolean): void {
-		this.globalSettings.enableBuiltinSkills = enabled;
-		this.markModified("enableBuiltinSkills");
-		this.save();
+		this.writeSetting("enableBuiltinSkills", enabled);
+	}
+
+	getContextFiles(): Required<ContextFilesSettings> {
+		return {
+			enabled: this.settings.contextFiles?.enabled ?? true,
+			global: this.settings.contextFiles?.global ?? true,
+			ancestors: this.settings.contextFiles?.ancestors ?? true,
+		};
+	}
+
+	/** Write one context-file toggle. Project scope keeps the choice with the repository. */
+	setContextFilesOption(
+		option: keyof ContextFilesSettings,
+		enabled: boolean,
+		scope: SettingsScope = this.getSettingsScope(),
+	): void {
+		this.writeNestedSetting("contextFiles", option, enabled, scope);
 	}
 
 	getThinkingBudgets(): ThinkingBudgetsSettings | undefined {
@@ -1111,12 +1180,7 @@ export class SettingsManager {
 	}
 
 	setShowImages(show: boolean): void {
-		if (!this.globalSettings.terminal) {
-			this.globalSettings.terminal = {};
-		}
-		this.globalSettings.terminal.showImages = show;
-		this.markModified("terminal", "showImages");
-		this.save();
+		this.writeNestedSetting("terminal", "showImages", show);
 	}
 
 	getClearOnShrink(): boolean {
@@ -1128,12 +1192,7 @@ export class SettingsManager {
 	}
 
 	setClearOnShrink(enabled: boolean): void {
-		if (!this.globalSettings.terminal) {
-			this.globalSettings.terminal = {};
-		}
-		this.globalSettings.terminal.clearOnShrink = enabled;
-		this.markModified("terminal", "clearOnShrink");
-		this.save();
+		this.writeNestedSetting("terminal", "clearOnShrink", enabled);
 	}
 
 	getFullscreen(): boolean {
@@ -1145,12 +1204,7 @@ export class SettingsManager {
 	}
 
 	setFullscreen(enabled: boolean): void {
-		if (!this.globalSettings.terminal) {
-			this.globalSettings.terminal = {};
-		}
-		this.globalSettings.terminal.fullscreen = enabled;
-		this.markModified("terminal", "fullscreen");
-		this.save();
+		this.writeNestedSetting("terminal", "fullscreen", enabled);
 	}
 
 	getFullscreenMouse(): boolean {
@@ -1158,12 +1212,7 @@ export class SettingsManager {
 	}
 
 	setFullscreenMouse(enabled: boolean): void {
-		if (!this.globalSettings.terminal) {
-			this.globalSettings.terminal = {};
-		}
-		this.globalSettings.terminal.fullscreenMouse = enabled;
-		this.markModified("terminal", "fullscreenMouse");
-		this.save();
+		this.writeNestedSetting("terminal", "fullscreenMouse", enabled);
 	}
 
 	getShowTerminalProgress(): boolean {
@@ -1171,12 +1220,7 @@ export class SettingsManager {
 	}
 
 	setShowTerminalProgress(enabled: boolean): void {
-		if (!this.globalSettings.terminal) {
-			this.globalSettings.terminal = {};
-		}
-		this.globalSettings.terminal.showTerminalProgress = enabled;
-		this.markModified("terminal", "showTerminalProgress");
-		this.save();
+		this.writeNestedSetting("terminal", "showTerminalProgress", enabled);
 	}
 
 	getImageAutoResize(): boolean {
@@ -1184,12 +1228,7 @@ export class SettingsManager {
 	}
 
 	setImageAutoResize(enabled: boolean): void {
-		if (!this.globalSettings.images) {
-			this.globalSettings.images = {};
-		}
-		this.globalSettings.images.autoResize = enabled;
-		this.markModified("images", "autoResize");
-		this.save();
+		this.writeNestedSetting("images", "autoResize", enabled);
 	}
 
 	getBlockImages(): boolean {
@@ -1197,12 +1236,7 @@ export class SettingsManager {
 	}
 
 	setBlockImages(blocked: boolean): void {
-		if (!this.globalSettings.images) {
-			this.globalSettings.images = {};
-		}
-		this.globalSettings.images.blockImages = blocked;
-		this.markModified("images", "blockImages");
-		this.save();
+		this.writeNestedSetting("images", "blockImages", blocked);
 	}
 
 	getEnabledModels(): string[] | undefined {
@@ -1214,9 +1248,7 @@ export class SettingsManager {
 	}
 
 	setEnabledModels(patterns: string[] | undefined): void {
-		this.globalSettings.enabledModels = patterns;
-		this.markModified("enabledModels");
-		this.save();
+		this.writeSetting("enabledModels", patterns);
 	}
 
 	getTreeFilterMode(): "default" | "no-tools" | "user-only" | "labeled-only" | "all" {
@@ -1226,9 +1258,7 @@ export class SettingsManager {
 	}
 
 	setTreeFilterMode(mode: "default" | "no-tools" | "user-only" | "labeled-only" | "all"): void {
-		this.globalSettings.treeFilterMode = mode;
-		this.markModified("treeFilterMode");
-		this.save();
+		this.writeSetting("treeFilterMode", mode);
 	}
 
 	getShowHardwareCursor(): boolean {
@@ -1236,9 +1266,7 @@ export class SettingsManager {
 	}
 
 	setShowHardwareCursor(enabled: boolean): void {
-		this.globalSettings.showHardwareCursor = enabled;
-		this.markModified("showHardwareCursor");
-		this.save();
+		this.writeSetting("showHardwareCursor", enabled);
 	}
 
 	getEditorPaddingX(): number {
@@ -1246,9 +1274,7 @@ export class SettingsManager {
 	}
 
 	setEditorPaddingX(padding: number): void {
-		this.globalSettings.editorPaddingX = Math.max(0, Math.min(3, Math.floor(padding)));
-		this.markModified("editorPaddingX");
-		this.save();
+		this.writeSetting("editorPaddingX", Math.max(0, Math.min(3, Math.floor(padding))));
 	}
 
 	getAutocompleteMaxVisible(): number {
@@ -1256,9 +1282,7 @@ export class SettingsManager {
 	}
 
 	setAutocompleteMaxVisible(maxVisible: number): void {
-		this.globalSettings.autocompleteMaxVisible = Math.max(3, Math.min(20, Math.floor(maxVisible)));
-		this.markModified("autocompleteMaxVisible");
-		this.save();
+		this.writeSetting("autocompleteMaxVisible", Math.max(3, Math.min(20, Math.floor(maxVisible))));
 	}
 
 	getCodeBlockIndent(): string {
@@ -1270,8 +1294,6 @@ export class SettingsManager {
 	}
 
 	setWarnings(warnings: WarningSettings): void {
-		this.globalSettings.warnings = { ...warnings };
-		this.markModified("warnings");
-		this.save();
+		this.writeSetting("warnings", { ...warnings });
 	}
 }

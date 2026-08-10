@@ -60,6 +60,8 @@ import {
 	getAgentTracesLogPath,
 	getDebugLogPath,
 	getLogsDir,
+	getProjectConfigDir,
+	getSettingsPath,
 	getShareViewerUrl,
 	SELF_UPDATE_INTERACTIVE_CHILD_ENV,
 	SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE,
@@ -116,13 +118,16 @@ import { resolvePrimeInferencePostLoginModelAction } from "../../core/prime-infe
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
+import type { SettingsScope } from "../../core/settings-manager.js";
 import { parseSkillBlock } from "../../core/skill-blocks.js";
 import {
 	BUILTIN_SLASH_COMMANDS,
 	builtinSlashCommandTakesArgument,
 	isBuiltinSlashCommandName,
+	parseHarnessCommandOptions,
 	parseSlashCommand,
 	resolveBuiltinSlashCommandName,
+	resolveHarnessEntryReference,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -198,6 +203,7 @@ import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
 import { FEATURE_HINT_ANIMATION_INTERVAL_MS, FeatureHintComponent } from "./components/feature-hint.js";
 import { FooterComponent } from "./components/footer.js";
+import { HarnessSelectorComponent } from "./components/harness-selector.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
@@ -2688,6 +2694,27 @@ export class InteractiveMode {
 		return this.connectionState?.cwd ?? this.uiServices.getInitialCwd();
 	}
 
+	/**
+	 * Surface settings writes that failed, so a setting the user changed is never
+	 * silently dropped (unwritable file, unparsable settings.json, locked file).
+	 */
+	private async reportSettingsWriteErrors(): Promise<void> {
+		await this.settingsManager.flush();
+		const errors = this.settingsManager.drainErrors();
+		if (errors.length === 0) {
+			return;
+		}
+		const details = errors.map(({ scope, error }) => `${scope}: ${error.message}`).join("\n");
+		this.showError(`Settings were not saved:\n${details}`);
+	}
+
+	/** File that settings changes are written to for a scope. */
+	private getSettingsScopePath(scope: SettingsScope): string {
+		return scope === "project"
+			? path.join(getProjectConfigDir(this.getCurrentCwd()), "settings.json")
+			: getSettingsPath();
+	}
+
 	private getCurrentSessionName(): string | undefined {
 		return this.connectionState?.sessionName ?? this.uiServices.getInitialSessionName();
 	}
@@ -4689,6 +4716,11 @@ export class InteractiveMode {
 				if (commandName === "rlm-max-depth") {
 					this.editor.setText("");
 					await this.handleRlmMaxDepthCommand(commandArgs);
+					return;
+				}
+				if (commandName === "harness") {
+					this.editor.setText("");
+					await this.handleHarnessCommand(commandArgs);
 					return;
 				}
 				if (commandName === "session" && !commandArgs) {
@@ -7236,6 +7268,7 @@ export class InteractiveMode {
 		this.showSelector((done) => {
 			const selector = new SettingsSelectorComponent(
 				{
+					settingsScope: this.settingsManager.getSettingsScope(),
 					autoCompact: state.autoCompactionEnabled,
 					idleEvictionMinutes: this.settingsManager.getIdleEvictionMinutes(),
 					showImages: this.settingsManager.getShowImages(),
@@ -7243,6 +7276,8 @@ export class InteractiveMode {
 					blockImages: this.settingsManager.getBlockImages(),
 					enableSkillCommands: this.settingsManager.getEnableSkillCommands(),
 					enableBuiltinSkills: this.settingsManager.getEnableBuiltinSkills(),
+					contextFiles: this.settingsManager.getContextFiles().enabled,
+					globalContextFiles: this.settingsManager.getContextFiles().global,
 					steeringMode: state.steeringMode,
 					followUpMode: state.followUpMode,
 					transport: this.settingsManager.getTransport(),
@@ -7262,6 +7297,15 @@ export class InteractiveMode {
 					warnings: this.settingsManager.getWarnings(),
 				},
 				{
+					onSettingsScopeChange: (scope) => {
+						this.settingsManager.setSettingsScope(scope);
+						// The session keeps its own settings manager, so reload it to make
+						// the new scope apply to settings the agent session writes too.
+						void this.handleReloadCommand().then(async () => {
+							await this.reportSettingsWriteErrors();
+							this.showStatus(`Settings are now saved to ${this.getSettingsScopePath(scope)}`);
+						});
+					},
 					onAutoCompactChange: (enabled) => {
 						this.patchConnectionState({ autoCompactionEnabled: enabled });
 						void this.agentConnection.setAutoCompactionEnabled(enabled).catch((error) => {
@@ -7292,6 +7336,14 @@ export class InteractiveMode {
 					},
 					onEnableBuiltinSkillsChange: (enabled) => {
 						this.settingsManager.setEnableBuiltinSkills(enabled);
+						void this.handleReloadCommand();
+					},
+					onContextFilesChange: (enabled) => {
+						this.settingsManager.setContextFilesOption("enabled", enabled);
+						void this.handleReloadCommand();
+					},
+					onGlobalContextFilesChange: (enabled) => {
+						this.settingsManager.setContextFilesOption("global", enabled);
 						void this.handleReloadCommand();
 					},
 					onSteeringModeChange: (mode) => {
@@ -7389,6 +7441,7 @@ export class InteractiveMode {
 					},
 					onCancel: () => {
 						done();
+						void this.reportSettingsWriteErrors();
 						this.ui.requestRender();
 					},
 				},
@@ -8436,6 +8489,7 @@ export class InteractiveMode {
 			process.execPath,
 			[...process.execArgv, entrypoint, "update", ...updateChildArgs],
 			{
+				windowsHide: true,
 				stdio: "inherit",
 				cwd: updateCwd,
 				env: updateEnv,
@@ -8487,6 +8541,7 @@ export class InteractiveMode {
 				}
 			}
 			const relaunchResult = spawnSync(process.execPath, [...process.execArgv, entrypoint, ...relaunchArgs], {
+				windowsHide: true,
 				stdio: "inherit",
 				cwd: updateCwd,
 				env: process.env,
@@ -8703,7 +8758,7 @@ export class InteractiveMode {
 	private async handleShareCommand(): Promise<void> {
 		// Check if gh is available and logged in
 		try {
-			const authResult = spawnSync("gh", ["auth", "status"], { encoding: "utf-8" });
+			const authResult = spawnSync("gh", ["auth", "status"], { windowsHide: true, encoding: "utf-8" });
 			if (authResult.status !== 0) {
 				this.showError("GitHub CLI is not logged in. Run 'gh auth login' first.");
 				return;
@@ -8752,7 +8807,7 @@ export class InteractiveMode {
 
 		try {
 			const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve) => {
-				proc = spawn("gh", ["gist", "create", "--public=false", tmpFile]);
+				proc = spawn("gh", ["gist", "create", "--public=false", tmpFile], { windowsHide: true });
 				let stdout = "";
 				let stderr = "";
 				proc.stdout?.on("data", (data) => {
@@ -8829,6 +8884,51 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
+	private async handleHarnessCommand(args: string): Promise<void> {
+		try {
+			const options = parseHarnessCommandOptions(args);
+			const entries = await this.agentConnection.listHarnessEntries();
+
+			if (options.action === "list") {
+				this.showSelector((done) => {
+					const selector = new HarnessSelectorComponent(entries, {
+						onToggle: async (entry, enabled) => {
+							const updated = await this.agentConnection.setHarnessEntryEnabled(
+								entry.kind,
+								entry.id,
+								enabled,
+								entry.scope,
+							);
+							this.showStatus(
+								`${updated.enabled ? "Enabled" : "Disabled"} ${updated.scope}:${updated.kind}:${updated.id}`,
+							);
+							return updated;
+						},
+						onCancel: () => {
+							done();
+							this.ui.requestRender();
+						},
+						onRender: () => this.ui.requestRender(),
+					});
+					return { component: selector, focus: selector.getList() };
+				});
+				return;
+			}
+
+			const target = resolveHarnessEntryReference(entries, options.reference!);
+			const enabled = options.action === "enable";
+			const updated = await this.agentConnection.setHarnessEntryEnabled(
+				target.kind,
+				target.id,
+				enabled,
+				target.scope,
+			);
+			this.showStatus(`${updated.enabled ? "Enabled" : "Disabled"} ${updated.scope}:${updated.kind}:${updated.id}`);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
 	private async handleRlmMaxDepthCommand(args: string): Promise<void> {
 		const tokens = args ? args.split(/\s+/) : [];
 		if (tokens.length === 0) {
@@ -8845,9 +8945,11 @@ export class InteractiveMode {
 			return;
 		}
 
-		const global = tokens[1] === "--global";
-		if (tokens.length > (global ? 2 : 1) || !/^\d+$/.test(tokens[0] ?? "")) {
-			this.showWarning("Usage: /rlm-max-depth [<non-negative integer> [--global]]");
+		const scopeFlag = tokens[1];
+		const scope: SettingsScope | undefined =
+			scopeFlag === "--global" ? "global" : scopeFlag === "--project" ? "project" : undefined;
+		if (tokens.length > (scope ? 2 : 1) || !/^\d+$/.test(tokens[0] ?? "")) {
+			this.showWarning("Usage: /rlm-max-depth [<non-negative integer> [--project|--global]]");
 			return;
 		}
 		const maxDepth = Number(tokens[0]);
@@ -8857,22 +8959,22 @@ export class InteractiveMode {
 		}
 
 		try {
-			const result = await this.agentConnection.setRlmMaxDepth(maxDepth, { global });
+			const result = await this.agentConnection.setRlmMaxDepth(maxDepth, { scope });
+			const savedSuffix =
+				result.savedScope === "project" && result.projectSaved
+					? " and saved as project default"
+					: result.globalSaved
+						? " and saved as global default"
+						: "";
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
-				new Text(
-					theme.fg(
-						"dim",
-						`RLM max depth set: ${result.maxDepth}${result.globalSaved ? " and saved as global default" : ""}`,
-					),
-					1,
-					0,
-				),
+				new Text(theme.fg("dim", `RLM max depth set: ${result.maxDepth}${savedSuffix}`), 1, 0),
 			);
 			this.ui.requestRender();
-			if (result.globalError) {
+			const saveError = result.globalError ?? result.projectError;
+			if (saveError) {
 				this.showError(
-					`RLM max depth set for this chat, but the global default was not saved: ${result.globalError}`,
+					`RLM max depth set for this chat, but the ${result.savedScope} default was not saved: ${saveError}`,
 				);
 			}
 		} catch (error) {
