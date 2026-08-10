@@ -60,6 +60,8 @@ import {
 	getAgentTracesLogPath,
 	getDebugLogPath,
 	getLogsDir,
+	getProjectConfigDir,
+	getSettingsPath,
 	getShareViewerUrl,
 	SELF_UPDATE_INTERACTIVE_CHILD_ENV,
 	SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE,
@@ -2690,6 +2692,27 @@ export class InteractiveMode {
 
 	private getCurrentCwd(): string {
 		return this.connectionState?.cwd ?? this.uiServices.getInitialCwd();
+	}
+
+	/**
+	 * Surface settings writes that failed, so a setting the user changed is never
+	 * silently dropped (unwritable file, unparsable settings.json, locked file).
+	 */
+	private async reportSettingsWriteErrors(): Promise<void> {
+		await this.settingsManager.flush();
+		const errors = this.settingsManager.drainErrors();
+		if (errors.length === 0) {
+			return;
+		}
+		const details = errors.map(({ scope, error }) => `${scope}: ${error.message}`).join("\n");
+		this.showError(`Settings were not saved:\n${details}`);
+	}
+
+	/** File that settings changes are written to for a scope. */
+	private getSettingsScopePath(scope: SettingsScope): string {
+		return scope === "project"
+			? path.join(getProjectConfigDir(this.getCurrentCwd()), "settings.json")
+			: getSettingsPath();
 	}
 
 	private getCurrentSessionName(): string | undefined {
@@ -7245,6 +7268,7 @@ export class InteractiveMode {
 		this.showSelector((done) => {
 			const selector = new SettingsSelectorComponent(
 				{
+					settingsScope: this.settingsManager.getSettingsScope(),
 					autoCompact: state.autoCompactionEnabled,
 					idleEvictionMinutes: this.settingsManager.getIdleEvictionMinutes(),
 					showImages: this.settingsManager.getShowImages(),
@@ -7273,6 +7297,15 @@ export class InteractiveMode {
 					warnings: this.settingsManager.getWarnings(),
 				},
 				{
+					onSettingsScopeChange: (scope) => {
+						this.settingsManager.setSettingsScope(scope);
+						// The session keeps its own settings manager, so reload it to make
+						// the new scope apply to settings the agent session writes too.
+						void this.handleReloadCommand().then(async () => {
+							await this.reportSettingsWriteErrors();
+							this.showStatus(`Settings are now saved to ${this.getSettingsScopePath(scope)}`);
+						});
+					},
 					onAutoCompactChange: (enabled) => {
 						this.patchConnectionState({ autoCompactionEnabled: enabled });
 						void this.agentConnection.setAutoCompactionEnabled(enabled).catch((error) => {
@@ -7408,6 +7441,7 @@ export class InteractiveMode {
 					},
 					onCancel: () => {
 						done();
+						void this.reportSettingsWriteErrors();
 						this.ui.requestRender();
 					},
 				},

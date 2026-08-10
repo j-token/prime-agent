@@ -632,4 +632,93 @@ describe("SettingsManager", () => {
 			).toBe(4);
 		});
 	});
+	describe("settingsScope", () => {
+		const projectSettingsPath = () => join(projectDir, ".prime", "agent", "settings.json");
+		const globalSettingsPath = () => join(agentDir, "settings.json");
+
+		it("defaults to global and writes changes to the global file", async () => {
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			expect(manager.getSettingsScope()).toBe("global");
+			manager.setTheme("gruvbox");
+			await manager.flush();
+
+			expect(JSON.parse(readFileSync(globalSettingsPath(), "utf-8")).theme).toBe("gruvbox");
+			expect(existsSync(projectSettingsPath())).toBe(false);
+		});
+
+		it("remembers the scope the user picked in the project settings file", async () => {
+			const manager = SettingsManager.create(projectDir, agentDir);
+			manager.setSettingsScope("project");
+			await manager.flush();
+
+			expect(JSON.parse(readFileSync(projectSettingsPath(), "utf-8")).settingsScope).toBe("project");
+			expect(SettingsManager.create(projectDir, agentDir).getSettingsScope()).toBe("project");
+		});
+
+		it("keeps settings changed under project scope inside the repository", async () => {
+			writeFileSync(projectSettingsPath(), JSON.stringify({ settingsScope: "project" }));
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			manager.setTheme("gruvbox");
+			manager.setDefaultThinkingLevel("high");
+			manager.setShowImages(false);
+			manager.setDefaultModelAndProvider("anthropic", "claude-opus-4-5");
+			await manager.flush();
+
+			const projectSettings = JSON.parse(readFileSync(projectSettingsPath(), "utf-8"));
+			expect(projectSettings.theme).toBe("gruvbox");
+			expect(projectSettings.defaultThinkingLevel).toBe("high");
+			expect(projectSettings.terminal).toEqual({ showImages: false });
+			expect(projectSettings.defaultModel).toBe("claude-opus-4-5");
+			expect(projectSettings.defaultProvider).toBe("anthropic");
+
+			const globalSettings = JSON.parse(readFileSync(globalSettingsPath(), "utf-8"));
+			expect(globalSettings.theme).toBeUndefined();
+			expect(globalSettings.defaultModel).toBeUndefined();
+			// The recent-model list is user history, not a repository setting.
+			expect(globalSettings.recentModels).toEqual(["anthropic/claude-opus-4-5"]);
+
+			expect(manager.getTheme()).toBe("gruvbox");
+			expect(manager.getShowImages()).toBe(false);
+		});
+
+		it("keeps user-level settings global even under project scope", async () => {
+			writeFileSync(projectSettingsPath(), JSON.stringify({ settingsScope: "project" }));
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			manager.setOnboardingShown(true);
+			manager.setIdleEvictionMinutes("off");
+			manager.setTelemetryEnabled(false);
+			await manager.flush();
+
+			const globalSettings = JSON.parse(readFileSync(globalSettingsPath(), "utf-8"));
+			expect(globalSettings.onboardingShown).toBe(true);
+			expect(globalSettings.idleEvictionMinutes).toBe("off");
+			expect(globalSettings.telemetry).toEqual({ enabled: false });
+
+			const projectSettings = JSON.parse(readFileSync(projectSettingsPath(), "utf-8"));
+			expect(projectSettings.onboardingShown).toBeUndefined();
+			expect(projectSettings.idleEvictionMinutes).toBeUndefined();
+			expect(projectSettings.telemetry).toBeUndefined();
+		});
+
+		it("lets a project setting override the global value it shadows", async () => {
+			writeFileSync(globalSettingsPath(), JSON.stringify({ theme: "dark", contextFiles: { global: true } }));
+			writeFileSync(projectSettingsPath(), JSON.stringify({ settingsScope: "project" }));
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			manager.setTheme("light");
+			manager.setContextFilesOption("global", false);
+			manager.setRlmMaxDepth(3);
+			await manager.flush();
+
+			expect(manager.getTheme()).toBe("light");
+			expect(manager.getContextFiles().global).toBe(false);
+			expect(manager.getRlmMaxDepth("project")).toBe(3);
+			expect(JSON.parse(readFileSync(globalSettingsPath(), "utf-8")).theme).toBe("dark");
+			expect(JSON.parse(readFileSync(globalSettingsPath(), "utf-8")).contextFiles).toEqual({ global: true });
+			expect(manager.getRlmMaxDepth("global")).toBeUndefined();
+		});
+	});
 });

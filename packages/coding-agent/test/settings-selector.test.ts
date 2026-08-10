@@ -9,6 +9,7 @@ import {
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 const config: SettingsConfig = {
+	settingsScope: "global",
 	autoCompact: true,
 	idleEvictionMinutes: 90,
 	showImages: true,
@@ -38,6 +39,7 @@ const config: SettingsConfig = {
 };
 
 const callbacks: SettingsCallbacks = {
+	onSettingsScopeChange: () => {},
 	onAutoCompactChange: () => {},
 	onIdleEvictionMinutesChange: () => {},
 	onShowImagesChange: () => {},
@@ -83,6 +85,19 @@ describe("SettingsSelectorComponent", () => {
 		} finally {
 			resetCapabilitiesCache();
 		}
+	});
+
+	test("saves the settings scope the user picks", () => {
+		const onSettingsScopeChange = vi.fn();
+		const component = new SettingsSelectorComponent(config, { ...callbacks, onSettingsScopeChange });
+		const list = component.getSettingsList();
+		for (const character of "scope") list.handleInput(character);
+
+		expect(stripAnsi(component.render(120).join("\n"))).toContain("Settings scope");
+
+		list.handleInput("\r");
+
+		expect(onSettingsScopeChange).toHaveBeenCalledWith("project");
 	});
 
 	test("cycles a custom idle eviction value to the next numeric option", () => {

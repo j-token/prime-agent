@@ -11,7 +11,7 @@ import {
 	Text,
 } from "@earendil-works/pi-tui";
 import type { IdleEvictionMinutes } from "../../../core/session-action-store.js";
-import type { WarningSettings } from "../../../core/settings-manager.js";
+import type { SettingsScope, WarningSettings } from "../../../core/settings-manager.js";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../theme/theme.js";
 import { DynamicBorder } from "./dynamic-border.js";
 
@@ -31,6 +31,7 @@ const THINKING_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 };
 
 export interface SettingsConfig {
+	settingsScope: SettingsScope;
 	autoCompact: boolean;
 	idleEvictionMinutes: IdleEvictionMinutes;
 	showImages: boolean;
@@ -60,6 +61,7 @@ export interface SettingsConfig {
 }
 
 export interface SettingsCallbacks {
+	onSettingsScopeChange: (scope: SettingsScope) => void;
 	onAutoCompactChange: (enabled: boolean) => void;
 	onIdleEvictionMinutesChange: (value: IdleEvictionMinutes) => void;
 	onShowImagesChange: (enabled: boolean) => void;
@@ -214,6 +216,14 @@ export class SettingsSelectorComponent extends Container {
 		}
 
 		const items: SettingItem[] = [
+			{
+				id: "settings-scope",
+				label: "Settings scope",
+				description:
+					"Where settings you change are saved: this repository's .prime/agent/settings.json or the global one",
+				currentValue: config.settingsScope,
+				values: ["global", "project"],
+			},
 			{
 				id: "autocompact",
 				label: "Auto-compact",
@@ -477,6 +487,9 @@ export class SettingsSelectorComponent extends Container {
 			getSettingsListTheme(),
 			(id, newValue) => {
 				switch (id) {
+					case "settings-scope":
+						callbacks.onSettingsScopeChange(newValue as SettingsScope);
+						break;
 					case "autocompact":
 						callbacks.onAutoCompactChange(newValue === "true");
 						break;

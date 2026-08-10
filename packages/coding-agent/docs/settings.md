@@ -15,6 +15,32 @@ directory is never treated as a project.
 
 Edit directly or use `/settings` for common options.
 
+## Where changes are saved
+
+Settings you change in `/settings`, `/model`, `/theme`, or with a keybinding are written to
+disk, so they survive a restart. `settingsScope` decides which file they land in:
+
+| `settingsScope` | Changes are written to |
+|-----------------|------------------------|
+| `"global"` (default) | `~/.prime/agent/settings.json` |
+| `"project"` | `<project>/.prime/agent/settings.json` |
+
+Pick the scope with the `Settings scope` entry in `/settings`. The choice is stored in the
+project settings file, so one repository can keep its own model, theme, thinking level, and
+toggles while every other repository keeps using the global file. Project settings still
+override global settings when both define a key. Setting `"settingsScope": "project"` in the
+global file instead makes every repository keep its own settings by default.
+
+A few keys always stay global, because they describe the user rather than one repository:
+`onboardingShown`, `recentModels`, `idleEvictionMinutes`, and `telemetry`.
+
+If a settings file cannot be written (read-only file, invalid JSON, a stuck lock), `/settings`
+reports the failure instead of dropping the change.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `settingsScope` | string | `"global"` | Where `/settings` changes are saved: `"global"` or `"project"` |
+
 ## All Settings
 
 ### Model & Thinking
