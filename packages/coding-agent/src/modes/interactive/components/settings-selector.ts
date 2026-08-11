@@ -33,6 +33,7 @@ const THINKING_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 export interface SettingsConfig {
 	settingsScope: SettingsScope;
 	autoCompact: boolean;
+	subagentsEnabled: boolean;
 	idleEvictionMinutes: IdleEvictionMinutes;
 	showImages: boolean;
 	autoResizeImages: boolean;
@@ -63,6 +64,7 @@ export interface SettingsConfig {
 export interface SettingsCallbacks {
 	onSettingsScopeChange: (scope: SettingsScope) => void;
 	onAutoCompactChange: (enabled: boolean) => void;
+	onSubagentsEnabledChange: (enabled: boolean) => void;
 	onIdleEvictionMinutesChange: (value: IdleEvictionMinutes) => void;
 	onShowImagesChange: (enabled: boolean) => void;
 	onAutoResizeImagesChange: (enabled: boolean) => void;
@@ -229,6 +231,13 @@ export class SettingsSelectorComponent extends Container {
 				label: "Auto-compact",
 				description: "Automatically compact context when it gets too large",
 				currentValue: config.autoCompact ? "true" : "false",
+				values: ["true", "false"],
+			},
+			{
+				id: "subagents",
+				label: "Sub-agents",
+				description: "Allow the agent to spawn recursive sub-agents; saved to the settings scope above",
+				currentValue: config.subagentsEnabled ? "true" : "false",
 				values: ["true", "false"],
 			},
 			{
@@ -492,6 +501,9 @@ export class SettingsSelectorComponent extends Container {
 						break;
 					case "autocompact":
 						callbacks.onAutoCompactChange(newValue === "true");
+						break;
+					case "subagents":
+						callbacks.onSubagentsEnabledChange(newValue === "true");
 						break;
 					case "idle-eviction-minutes":
 						callbacks.onIdleEvictionMinutesChange(newValue === "off" ? "off" : Number(newValue));

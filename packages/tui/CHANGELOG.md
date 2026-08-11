@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Fixed Windows file autocomplete opening transient console windows.
+- Changed the settings list hint to "Esc to close" because value changes apply immediately instead of on confirm.
 
 ## [0.7.1] - 2026-08-07
 

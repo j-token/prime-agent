@@ -240,8 +240,8 @@ export class SettingsList implements Component {
 			truncateToWidth(
 				this.theme.hint(
 					this.searchEnabled
-						? "  Type to search · Enter/Space to change · Esc to cancel"
-						: "  Enter/Space to change · Esc to cancel",
+						? "  Type to search · Enter/Space to change · Esc to close"
+						: "  Enter/Space to change · Esc to close",
 				),
 				width,
 			),

@@ -11,6 +11,7 @@ import { initTheme } from "../src/modes/interactive/theme/theme.js";
 const config: SettingsConfig = {
 	settingsScope: "global",
 	autoCompact: true,
+	subagentsEnabled: true,
 	idleEvictionMinutes: 90,
 	showImages: true,
 	autoResizeImages: true,
@@ -41,6 +42,7 @@ const config: SettingsConfig = {
 const callbacks: SettingsCallbacks = {
 	onSettingsScopeChange: () => {},
 	onAutoCompactChange: () => {},
+	onSubagentsEnabledChange: () => {},
 	onIdleEvictionMinutesChange: () => {},
 	onShowImagesChange: () => {},
 	onAutoResizeImagesChange: () => {},
@@ -98,6 +100,25 @@ describe("SettingsSelectorComponent", () => {
 		list.handleInput("\r");
 
 		expect(onSettingsScopeChange).toHaveBeenCalledWith("project");
+	});
+
+	test("toggles sub-agents without touching the settings scope", () => {
+		const onSubagentsEnabledChange = vi.fn();
+		const onSettingsScopeChange = vi.fn();
+		const component = new SettingsSelectorComponent(config, {
+			...callbacks,
+			onSubagentsEnabledChange,
+			onSettingsScopeChange,
+		});
+		const list = component.getSettingsList();
+		for (const character of "subagents") list.handleInput(character);
+
+		expect(stripAnsi(component.render(120).join("\n"))).toContain("Sub-agents");
+
+		list.handleInput("\r");
+
+		expect(onSubagentsEnabledChange).toHaveBeenCalledWith(false);
+		expect(onSettingsScopeChange).not.toHaveBeenCalled();
 	});
 
 	test("cycles a custom idle eviction value to the next numeric option", () => {

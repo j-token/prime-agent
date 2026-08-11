@@ -7265,11 +7265,19 @@ export class InteractiveMode {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;
 		}
+		let rlmMaxDepth = this.settingsManager.getRlmMaxDepth(this.settingsManager.getSettingsScope()) ?? 1;
+		try {
+			rlmMaxDepth = (await this.agentConnection.getRlmMaxDepthStatus()).maxDepth;
+		} catch {
+			// Older daemons may not expose live RLM status; keep the settings menu usable.
+		}
+		const enabledRlmMaxDepth = Math.max(1, rlmMaxDepth);
 		this.showSelector((done) => {
 			const selector = new SettingsSelectorComponent(
 				{
 					settingsScope: this.settingsManager.getSettingsScope(),
 					autoCompact: state.autoCompactionEnabled,
+					subagentsEnabled: rlmMaxDepth > 0,
 					idleEvictionMinutes: this.settingsManager.getIdleEvictionMinutes(),
 					showImages: this.settingsManager.getShowImages(),
 					autoResizeImages: this.settingsManager.getImageAutoResize(),
@@ -7312,6 +7320,22 @@ export class InteractiveMode {
 							this.showError(error instanceof Error ? error.message : String(error));
 						});
 						this.footer.setAutoCompactEnabled(enabled);
+					},
+					onSubagentsEnabledChange: (enabled) => {
+						const scope = this.settingsManager.getSettingsScope();
+						void this.agentConnection
+							.setRlmMaxDepth(enabled ? enabledRlmMaxDepth : 0, { scope })
+							.then((result) => {
+								const saveError = scope === "project" ? result.projectError : result.globalError;
+								if (saveError) {
+									this.showError(
+										`Sub-agents changed for this chat, but the default was not saved to ${this.getSettingsScopePath(scope)}: ${saveError}`,
+									);
+								}
+							})
+							.catch((error) => {
+								this.showError(error instanceof Error ? error.message : String(error));
+							});
 					},
 					onIdleEvictionMinutesChange: (value) => {
 						this.settingsManager.setIdleEvictionMinutes(value);
@@ -8974,7 +8998,7 @@ export class InteractiveMode {
 			const saveError = result.globalError ?? result.projectError;
 			if (saveError) {
 				this.showError(
-					`RLM max depth set for this chat, but the ${result.savedScope} default was not saved: ${saveError}`,
+					`RLM max depth set for this chat, but the ${result.savedScope ?? scope} default was not saved: ${saveError}`,
 				);
 			}
 		} catch (error) {

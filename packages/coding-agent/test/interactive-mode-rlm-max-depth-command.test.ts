@@ -8,8 +8,16 @@ type Context = {
 		getRlmMaxDepthStatus: () => Promise<{ maxDepth: number; source: "chat" }>;
 		setRlmMaxDepth: (
 			maxDepth: number,
-			options?: { global?: boolean },
-		) => Promise<{ maxDepth: number; source: "chat"; globalSaved: boolean; globalError?: string }>;
+			options?: { scope?: "global" | "project" },
+		) => Promise<{
+			maxDepth: number;
+			source: "chat";
+			savedScope?: "global" | "project";
+			globalSaved: boolean;
+			globalError?: string;
+			projectSaved?: boolean;
+			projectError?: string;
+		}>;
 	};
 	chatContainer: Container;
 	ui: { requestRender: () => void };
@@ -45,7 +53,9 @@ function makeContext(overrides: Partial<Context["agentConnection"]> = {}): Conte
 			setRlmMaxDepth: vi.fn(async (maxDepth, options) => ({
 				maxDepth,
 				source: "chat" as const,
-				globalSaved: options?.global === true,
+				...(options?.scope ? { savedScope: options.scope } : {}),
+				globalSaved: options?.scope === "global",
+				...(options?.scope === "project" ? { projectSaved: true } : {}),
 			})),
 			...overrides,
 		},
@@ -103,8 +113,15 @@ describe("InteractiveMode /rlm-max-depth", () => {
 	it("sets the value globally and shows a dim one-liner", async () => {
 		const context = makeContext();
 		await prototype.handleRlmMaxDepthCommand.call(context, "3 --global");
-		expect(context.agentConnection.setRlmMaxDepth).toHaveBeenCalledWith(3, { global: true });
+		expect(context.agentConnection.setRlmMaxDepth).toHaveBeenCalledWith(3, { scope: "global" });
 		expect(renderAll(context.chatContainer)).toContain("RLM max depth set: 3 and saved as global default");
+	});
+
+	it("sets the value for the project and shows a dim one-liner", async () => {
+		const context = makeContext();
+		await prototype.handleRlmMaxDepthCommand.call(context, "3 --project");
+		expect(context.agentConnection.setRlmMaxDepth).toHaveBeenCalledWith(3, { scope: "project" });
+		expect(renderAll(context.chatContainer)).toContain("RLM max depth set: 3 and saved as project default");
 	});
 
 	it("surfaces a global-save error without losing the successful chat update", async () => {

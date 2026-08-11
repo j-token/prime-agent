@@ -18,6 +18,7 @@
 - Added a `settingsScope` setting and a `/settings` **Settings scope** entry, so settings changed in the UI are saved per repository in `<project>/.prime/agent/settings.json` instead of the global file.
 - Changed settings written from `/settings`, `/model`, `/theme`, and thinking-level changes to follow the selected scope, keeping `onboardingShown`, `recentModels`, `idleEvictionMinutes`, and `telemetry` global.
 - Added an error message when a settings change cannot be written to disk, so a setting is never silently dropped.
+- Added a `/settings` **Sub-agents** toggle that enables or disables recursion for the current chat and saves the new `rlmMaxDepth` default to the selected settings scope.
 
 ## [0.7.1] - 2026-08-07
 

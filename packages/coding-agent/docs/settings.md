@@ -280,8 +280,11 @@ The `/settings` menu exposes the first two toggles as "AGENTS.md context" and "G
 | `rlmMaxDepth` | number | `1` | Default recursion depth for new sessions; `0` disables subagents |
 
 `rlmMaxDepth` is read from project settings first, then global settings, then `RLM_MAX_DEPTH`.
-`/rlm-max-depth <n>` changes the current chat only; `/rlm-max-depth <n> --project` and
-`/rlm-max-depth <n> --global` also persist the default to that settings file.
+The `/settings` menu has a "Sub-agents" toggle that turns recursion on or off for the current chat
+and saves the new default to the file named by "Settings scope". `/rlm-max-depth <n>` changes the
+current chat only; `/rlm-max-depth <n> --project` and `/rlm-max-depth <n> --global` also persist
+the default to that settings file. Settings changes apply as soon as you cycle a value; `esc` only
+closes the menu.
 
 ### Model Cycling
 
