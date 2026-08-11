@@ -27,7 +27,7 @@ describe("built-in slash commands", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "rlm-max-depth")).toMatchObject({
 			description:
 				"Set/view the per-chat persistent RLM max depth immediately; never interrupts or queues the running turn",
-			argumentHint: "[<int> [--global]]",
+			argumentHint: "[<int> [--project|--global]]",
 			takesArgument: true,
 		});
 	});
@@ -51,7 +51,8 @@ describe("built-in slash commands", () => {
 
 	test("exposes /btw as an argument command with /side as an alias", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "btw")).toMatchObject({
-			argumentHint: "<question>",
+			description: "Ask a side question without adding it to the session; bare /btw shows history",
+			argumentHint: "[question]",
 			aliases: ["side"],
 			takesArgument: true,
 		});

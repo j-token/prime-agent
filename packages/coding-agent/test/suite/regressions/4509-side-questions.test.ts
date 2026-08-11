@@ -343,6 +343,61 @@ describe("ENG-4509 side questions", () => {
 		expect(bash.invalidate).toHaveBeenCalled();
 	});
 
+	it("opens side-question history for bare /btw and /side", async () => {
+		for (const command of ["/btw", "/side"]) {
+			const showSideQuestionHistory = vi.fn();
+			const handleSideQuestion = vi.fn(async () => {});
+			const defaultEditor: { onSubmit?: (text: string) => Promise<void> } = {};
+			const fakeThis = Object.assign(Object.create(InteractiveMode.prototype), {
+				defaultEditor,
+				editor: { getText: () => "", setText: vi.fn() },
+				uiServices: { settingsManager: { getTelemetryEnabled: () => false } },
+				promptStashState: { stash: undefined },
+				clearShortcutGuide: vi.fn(),
+				showSideQuestionHistory,
+				handleSideQuestion,
+			});
+			(
+				InteractiveMode.prototype as unknown as { setupEditorSubmitHandler(this: typeof fakeThis): void }
+			).setupEditorSubmitHandler.call(fakeThis);
+
+			await defaultEditor.onSubmit?.(command);
+
+			expect(showSideQuestionHistory).toHaveBeenCalledOnce();
+			expect(handleSideQuestion).not.toHaveBeenCalled();
+		}
+	});
+
+	it("archives and reopens a completed side-question thread", () => {
+		const turn = { id: "turn-1", question: "What changed?", answer: "The parser.", status: "complete" as const };
+		const fakeThis = Object.assign(Object.create(InteractiveMode.prototype), {
+			sideQuestionThreadId: "thread-1",
+			sideQuestionTurns: [turn],
+			sideQuestionEvent: turn,
+			sideQuestionHistory: [],
+			sideQuestionContainer: new Container(),
+			uiServices: { settingsManager: { getEditorPaddingX: () => 2 } },
+			isInitialized: false,
+		});
+		const clearSideQuestion = (
+			InteractiveMode.prototype as unknown as { clearSideQuestion(this: typeof fakeThis): void }
+		).clearSideQuestion;
+		const restoreSideQuestionHistoryThread = (
+			InteractiveMode.prototype as unknown as {
+				restoreSideQuestionHistoryThread(this: typeof fakeThis, threadId: string): void;
+			}
+		).restoreSideQuestionHistoryThread;
+
+		clearSideQuestion.call(fakeThis);
+		expect(fakeThis.sideQuestionHistory).toEqual([{ id: "thread-1", turns: [turn] }]);
+		expect(fakeThis.sideQuestionTurns).toEqual([]);
+
+		restoreSideQuestionHistoryThread.call(fakeThis, "thread-1");
+		expect(fakeThis.sideQuestionThreadId).toBe("thread-1");
+		expect(fakeThis.sideQuestionTurns).toEqual([turn]);
+		expect(stripAnsi(fakeThis.sideQuestionContainer.render(60).join("\n"))).toContain("What changed?");
+	});
+
 	it("continues the side conversation when the pane is open", async () => {
 		const startSideQuestion = vi.fn(async () => {});
 		const addTurn = vi.fn();

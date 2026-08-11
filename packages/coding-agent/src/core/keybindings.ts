@@ -22,6 +22,7 @@ export interface AppKeybindings {
 	"app.configuration.previousTab": true;
 	"app.tools.expand": true;
 	"app.thinking.toggle": true;
+	"app.sideQuestions.clearHistory": true;
 	"app.subagents.focus": true;
 	"app.heartbeats.open": true;
 	"app.heartbeats.openSelected": true;
@@ -85,6 +86,10 @@ export const KEYBINDINGS = {
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
 		description: "Toggle thinking blocks",
+	},
+	"app.sideQuestions.clearHistory": {
+		defaultKeys: "x",
+		description: "Clear side-question history",
 	},
 	"app.subagents.focus": {
 		defaultKeys: "alt+a",

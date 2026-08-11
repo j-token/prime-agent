@@ -132,6 +132,14 @@ Use `tab` to cycle forward and `shift+tab` to cycle backward through Providers, 
 | `app.message.followUp` | `alt+enter` | Queue follow-up message |
 | `app.message.dequeue` | `alt+up` | Restore queued messages to editor |
 
+### Side-question History
+
+Used in the history selector opened by bare `/btw` or `/side`.
+
+| Keybinding id | Default | Description |
+|--------|---------|-------------|
+| `app.sideQuestions.clearHistory` | `x` | Clear all previous side-question threads |
+
 ### Tree Navigation
 
 | Keybinding id | Default | Description |

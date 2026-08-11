@@ -174,8 +174,8 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{ name: "copy", description: "Copy last agent message to clipboard" },
 	{
 		name: "btw",
-		description: "Ask a side question without adding it to the session; replies follow up, esc returns",
-		argumentHint: "<question>",
+		description: "Ask a side question without adding it to the session; bare /btw shows history",
+		argumentHint: "[question]",
 		takesArgument: true,
 	},
 	{
@@ -250,7 +250,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "rlm-max-depth",
 		description:
 			"Set/view the per-chat persistent RLM max depth immediately; never interrupts or queues the running turn",
-		argumentHint: "[<int> [--global]]",
+		argumentHint: "[<int> [--project|--global]]",
 		takesArgument: true,
 	},
 	{

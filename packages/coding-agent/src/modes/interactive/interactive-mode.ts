@@ -212,6 +212,7 @@ import { PrimeOnboardingSplashComponent } from "./components/prime-onboarding-sp
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
 import { SideQuestionComponent } from "./components/side-question.js";
+import { SideQuestionHistorySelectorComponent } from "./components/side-question-history-selector.js";
 import { SkillInvocationMessageComponent } from "./components/skill-invocation-message.js";
 import {
 	isLeadingSlashCommand,
@@ -818,6 +819,11 @@ export function formatAgentDepthLabel(depth: number | undefined, hasChildren: bo
 	return `depth ${depth}`;
 }
 
+interface SideQuestionHistoryThread {
+	id: string;
+	turns: AgentConnectionSideQuestionEvent[];
+}
+
 export class InteractiveMode {
 	private static readonly EXIT_HINT_DURATION_MS = 2000;
 	private static readonly ESCAPE_REPEAT_WINDOW_MS = 500;
@@ -913,6 +919,8 @@ export class InteractiveMode {
 	private sideQuestionComponent: SideQuestionComponent | undefined;
 	private sideQuestionEvent: AgentConnectionSideQuestionEvent | undefined;
 	private sideQuestionTurns: AgentConnectionSideQuestionEvent[] = [];
+	private sideQuestionHistory: SideQuestionHistoryThread[] = [];
+	private sideQuestionThreadId: string | undefined;
 	private activeSideQuestionId: string | undefined;
 	// Set while a ! bash command runs inside the side conversation: its
 	// BashExecutionComponent renders inside the pane instead of the main chat.
@@ -4445,13 +4453,14 @@ export class InteractiveMode {
 
 	private async handleSideQuestion(question: string): Promise<void> {
 		if (!question) {
-			this.showWarning("Usage: /btw <question>");
+			this.showSideQuestionHistory();
 			return;
 		}
 		if (this.activeSideQuestionId) {
 			this.showWarning("Wait for the current side question to finish or cancel it first.");
 			return;
 		}
+		this.sideQuestionThreadId ??= randomUUID();
 
 		// Turns already answered in the open pane seed the follow-up's context.
 		const previousTurns = this.sideQuestionTurns
@@ -4488,6 +4497,72 @@ export class InteractiveMode {
 				errorMessage: error instanceof Error ? error.message : String(error),
 			});
 		}
+	}
+
+	private showSideQuestionHistory(): void {
+		const items = this.sideQuestionHistory.map((thread) => {
+			const firstQuestion = thread.turns.find((turn) => !turn.id.startsWith("side-bash-"));
+			const latestAnswer = [...thread.turns]
+				.reverse()
+				.find((turn) => !turn.id.startsWith("side-bash-") && turn.answer)?.answer;
+			return {
+				id: thread.id,
+				question: firstQuestion?.question ?? thread.turns[0]?.question ?? "Untitled side question",
+				answer: latestAnswer,
+				turnCount: thread.turns.filter((turn) => !turn.id.startsWith("side-bash-")).length,
+			};
+		});
+		this.showSelector((done) => {
+			const selector = new SideQuestionHistorySelectorComponent(
+				items,
+				(threadId) => {
+					done();
+					this.restoreSideQuestionHistoryThread(threadId);
+					this.ui.requestRender();
+				},
+				() => {
+					this.sideQuestionHistory = [];
+					done();
+					this.showStatus("Side-question history cleared");
+				},
+				() => {
+					done();
+					this.ui.requestRender();
+				},
+			);
+			return { component: selector, focus: selector.getList() };
+		});
+	}
+
+	private restoreSideQuestionHistoryThread(threadId: string): void {
+		const thread = this.sideQuestionHistory.find((candidate) => candidate.id === threadId);
+		if (!thread || thread.turns.length === 0) return;
+		const turns = thread.turns.map((turn) => ({ ...turn }));
+		const firstTurn = turns[0];
+		if (!firstTurn) return;
+
+		this.sideQuestionThreadId = thread.id;
+		this.sideQuestionTurns = turns;
+		this.sideQuestionEvent = turns.at(-1);
+		this.sideQuestionComponent = new SideQuestionComponent(firstTurn, this.settingsManager.getEditorPaddingX());
+		for (const turn of turns.slice(1)) {
+			this.sideQuestionComponent.addTurn(turn);
+		}
+		this.sideQuestionContainer.addChild(new Spacer(1));
+		this.sideQuestionContainer.addChild(this.sideQuestionComponent);
+	}
+
+	private archiveSideQuestionThread(): void {
+		if (!this.sideQuestionThreadId || this.sideQuestionTurns.length === 0) return;
+		const turns = this.sideQuestionTurns.map((turn) => ({
+			...turn,
+			status: turn.status === "running" ? ("cancelled" as const) : turn.status,
+		}));
+		const thread = { id: this.sideQuestionThreadId, turns };
+		this.sideQuestionHistory = [
+			...this.sideQuestionHistory.filter((candidate) => candidate.id !== thread.id),
+			thread,
+		];
 	}
 
 	private handleSideQuestionEvent(event: AgentConnectionSideQuestionEvent): void {
@@ -4539,6 +4614,7 @@ export class InteractiveMode {
 	}
 
 	private clearSideQuestion(options: { abort?: boolean } = {}): void {
+		this.archiveSideQuestionThread();
 		const event = this.sideQuestionEvent;
 		if (options.abort && event?.status === "running") {
 			this.abortSideQuestion(event.id);
@@ -4558,6 +4634,7 @@ export class InteractiveMode {
 		}
 		this.sideQuestionEvent = undefined;
 		this.sideQuestionTurns = [];
+		this.sideQuestionThreadId = undefined;
 		this.sideQuestionComponent = undefined;
 		this.sideQuestionContainer.clear();
 		if (this.isInitialized) {
@@ -4568,6 +4645,7 @@ export class InteractiveMode {
 	private resetSideQuestion(): void {
 		this.clearSideQuestion({ abort: true });
 		this.activeSideQuestionId = undefined;
+		this.sideQuestionHistory = [];
 	}
 
 	private abortSideQuestion(id: string, reportError = false): void {
@@ -4655,7 +4733,11 @@ export class InteractiveMode {
 				// Handle commands
 				if (commandName === "btw") {
 					this.editor.setText("");
-					await this.handleSideQuestion(commandArgs);
+					if (commandArgs) {
+						await this.handleSideQuestion(commandArgs);
+					} else {
+						this.showSideQuestionHistory();
+					}
 					return;
 				}
 				if (commandName === "settings" && !commandArgs) {

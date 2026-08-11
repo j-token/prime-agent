@@ -55,7 +55,7 @@ Type `/` in the editor to open command completion. Extensions can register custo
 | `/refine [--project\|--global] [instructions]` | Refine or roll back session, project, or global harness state |
 | `/harness [list\|enable <entry>\|disable <entry>]` | Open the harness selector or enable/disable an entry without adding the command to the conversation |
 | `/copy` | Copy last assistant message to clipboard |
-| `/btw <question>`, `/side <question>` | Ask an inline side question without adding it to the session; replies continue the side conversation, esc returns |
+| `/btw [question]`, `/side [question]` | Ask an inline side question without adding it to the session; omit the question to browse side-question threads from the current chat |
 | `/export [file]` | Export session to HTML |
 | `/share` | Upload as private GitHub gist with shareable HTML link |
 | `/reload` | Reload keybindings, extensions, skills, prompts, and context files |
