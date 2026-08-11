@@ -7,9 +7,16 @@ See the repository [AGENTS.md](../../../AGENTS.md) for the current contribution 
 Prime Agent requires Node.js 22.8.0 or newer.
 
 ```bash
-git clone https://github.com/PrimeIntellect-ai/prime-agent
+git clone https://github.com/j-token/prime-agent.git
 cd prime-agent
 npm ci
+```
+
+This fork tracks [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent). Keep it as a second remote to pull upstream work:
+
+```bash
+git remote add upstream https://github.com/PrimeIntellect-ai/prime-agent.git
+git fetch upstream
 ```
 
 Run from source:
@@ -19,6 +26,38 @@ Run from source:
 ```
 
 The script can be called from any directory and preserves the caller's working directory. Use that behavior to run a source checkout against a separate test project.
+
+On Windows, run the built bundle instead of the bash launcher:
+
+```powershell
+npm run build
+node packages\coding-agent\dist\bundle\cli.js
+```
+
+## Local Release Install
+
+`npm install -g packages/coding-agent` resolves `@earendil-works/pi-ai`, `@earendil-works/pi-tui`, and
+`@earendil-works/pi-agent-core` from the public registry, so local changes to those packages are lost.
+Build release tarballs instead when the global `prime-agent` command should contain local changes. Pass
+the absolute path of the release directory as a `file:` base URL so the rewritten internal dependency
+URLs resolve without a release host:
+
+```bash
+npm run build
+node scripts/pack-prime-agent-release.mjs --base-url "file:///$(pwd)/packages/coding-agent/release"
+npm install -g packages/coding-agent/release/artifacts/prime-agent-<version>.tgz
+```
+
+```powershell
+npm run build
+node scripts/pack-prime-agent-release.mjs --base-url "file:///$($PWD.Path -replace '\\','/')/packages/coding-agent/release"
+npm install -g packages\coding-agent\release\artifacts\prime-agent-<version>.tgz
+```
+
+A `file:` base URL also mirrors the tarballs into `packages/coding-agent/release/releases/v<version>/`,
+which is the layout the rewritten dependency URLs expect. Keep that directory until the install
+finishes. Shut down running agents first (`prime-agent shutdown`); Windows fails the reinstall with
+`EBUSY` while the old binary is in use.
 
 ## Product and Source Names
 

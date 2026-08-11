@@ -24,6 +24,8 @@ irm https://app.primeintellect.ai/prime-agent/install.ps1 | iex
 
 These commands fetch versioned Prime Agent release artifacts and install the `prime-agent` command. The inherited npm workspace identifiers in the source tree are not the public install path. See [Windows](windows.md) for requirements, PATH notes, and the bash shell Prime Agent needs on Windows.
 
+The hosted installers serve upstream [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) releases. This fork, [j-token/prime-agent](https://github.com/j-token/prime-agent), publishes no release artifacts, so build it from source as shown below.
+
 Then start Prime Agent in the project directory you want it to work on:
 
 ```bash
@@ -34,13 +36,20 @@ prime-agent
 To run a source checkout instead, use Node.js 22.8.0 or newer:
 
 ```bash
-git clone https://github.com/PrimeIntellect-ai/prime-agent
+git clone https://github.com/j-token/prime-agent.git
 cd prime-agent
 npm ci
 ./prime-agent.sh
 ```
 
 The source runner preserves the directory from which it is invoked, so you can also call `/path/to/prime-agent/prime-agent.sh` from another project.
+
+`prime-agent.sh` needs bash. On Windows PowerShell, build once and run the bundle directly:
+
+```powershell
+npm run build
+node packages\coding-agent\dist\bundle\cli.js
+```
 
 ## Authenticate
 

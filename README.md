@@ -20,13 +20,18 @@ Prime Agent: A Self-Improving RLM Agent
 </p>
 
 <p align="center">
-  <a href="https://github.com/PrimeIntellect-ai/prime-agent/actions/workflows/ci.yml">
-    <img src="https://github.com/PrimeIntellect-ai/prime-agent/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  <a href="https://github.com/j-token/prime-agent/actions/workflows/ci.yml">
+    <img src="https://github.com/j-token/prime-agent/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <a href="https://github.com/PrimeIntellect-ai/prime-agent/actions/workflows/build-binaries.yml">
-    <img src="https://github.com/PrimeIntellect-ai/prime-agent/actions/workflows/build-binaries.yml/badge.svg" alt="Build Binaries" />
+  <a href="https://github.com/j-token/prime-agent/actions/workflows/build-binaries.yml">
+    <img src="https://github.com/j-token/prime-agent/actions/workflows/build-binaries.yml/badge.svg" alt="Build Binaries" />
   </a>
 </p>
+
+> This is [j-token/prime-agent](https://github.com/j-token/prime-agent), a fork of
+> [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) with extra Windows
+> and settings work. The hosted installers below install upstream releases; build from this checkout
+> to run the fork.
 
 Prime Agent is an open-source coding and research agent for general and long-running work. It is designed around two core abstractions:
 
@@ -57,7 +62,36 @@ On Windows, install from PowerShell (see [Windows setup](packages/coding-agent/d
 irm https://app.primeintellect.ai/prime-agent/install.ps1 | iex
 ```
 
-The installer downloads a versioned release, verifies its SHA-256 checksum, installs the `prime-agent` command, and can prepare the IPython runtime used by the agent.
+The installer downloads a versioned release, verifies its SHA-256 checksum, installs the `prime-agent` command, and can prepare the IPython runtime used by the agent. Those installers serve upstream releases, so use the source build below to run this fork.
+
+### Install This Fork
+
+This fork is not published to a release host, so install it from source with Node.js 22.8.0 or newer:
+
+```bash
+git clone https://github.com/j-token/prime-agent.git
+cd prime-agent
+npm ci
+npm run build
+```
+
+Run the build without installing anything globally:
+
+```bash
+./prime-agent.sh --dist            # macOS/Linux
+node packages/coding-agent/dist/bundle/cli.js   # any platform, including Windows PowerShell
+```
+
+`./prime-agent.sh` without `--dist` runs the TypeScript sources through `tsx`, which needs no build but starts slower. Both forms keep the directory they are invoked from, so a single checkout can drive any project.
+
+To get a global command for the fork build, link the package:
+
+```bash
+cd packages/coding-agent
+npm link
+```
+
+`npm link` installs the source package's own `pi` command, so it does not replace a `prime-agent` command installed from an upstream release. Use `npm unlink -g @earendil-works/pi-coding-agent` to remove it. To get a global `prime-agent` command built from this checkout, use the local release-tarball flow in [development](packages/coding-agent/docs/development.md#local-release-install).
 
 Start Prime Agent from the repository or directory you want it to work in:
 

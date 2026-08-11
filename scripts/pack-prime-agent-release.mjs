@@ -212,11 +212,17 @@ function copyPackageContents(sourceDir, targetDir, packageJson) {
 	}
 }
 
+// npm ships as npm.cmd on Windows, and Node refuses to spawn .cmd files without a shell.
+const isWindows = process.platform === "win32";
+const npmCommand = isWindows ? "npm.cmd" : "npm";
+
 function run(command, args, cwd) {
-	const result = spawnSync(command, args, {
+	// cmd.exe does not escape arguments passed through a shell, so quote them here.
+	const result = spawnSync(command, isWindows ? args.map((value) => `"${value}"`) : args, {
 		cwd,
 		stdio: "pipe",
 		encoding: "utf8",
+		shell: isWindows,
 	});
 
 	if (result.status !== 0) {
@@ -295,7 +301,7 @@ function main() {
 
 		copyPackageContents(packagePath(releasePackage.packageDir), stagingDir, packageJson);
 
-		const tarballName = run("npm", ["pack", stagingDir, "--pack-destination", artifactsDir, "--silent"], root)
+		const tarballName = run(npmCommand, ["pack", stagingDir, "--pack-destination", artifactsDir, "--silent"], root)
 			.split("\n")
 			.at(-1);
 		if (!tarballName) {
@@ -338,6 +344,17 @@ function main() {
 			sha256: tarball.sha256,
 		})),
 	});
+
+	// A file: base URL points at this output directory, so mirror the upload layout
+	// locally and the rewritten internal dependency URLs resolve without a host.
+	if (args.baseUrl.startsWith("file:")) {
+		const localReleaseDir = join(args.outDir, "releases", `v${releaseVersion}`);
+		mkdirSync(localReleaseDir, { recursive: true });
+		for (const tarball of tarballs) {
+			cpSync(join(artifactsDir, tarball.file), join(localReleaseDir, tarball.file));
+		}
+		console.log(`Mirrored tarballs for local installs in ${localReleaseDir}`);
+	}
 
 	for (const tarball of tarballs) {
 		console.log(`Created ${join(artifactsDir, tarball.file)}`);
