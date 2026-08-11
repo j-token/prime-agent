@@ -103,7 +103,12 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 		}
 
 		if (harnessState) {
-			prompt += `\n\n${formatHarnessStateForPrompt(harnessState, { includeIpythonExamples: hasIpython, includeShellExamples: hasBash, includeRefineExamples: hasIpython && hasRefineSkill })}`;
+			prompt += `\n\n${formatHarnessStateForPrompt(harnessState, {
+				includeIpythonExamples: hasIpython,
+				includeShellExamples: hasBash,
+				includeRefineExamples: hasIpython && hasRefineSkill,
+				allowRecursion: allowRecursion ?? true,
+			})}`;
 		}
 
 		if (appendSection) {
@@ -138,7 +143,12 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 	}
 
 	if (harnessState) {
-		prompt += `\n\n${formatHarnessStateForPrompt(harnessState, { includeIpythonExamples: hasIpython, includeShellExamples: hasBash, includeRefineExamples: hasIpython && hasRefineSkill })}`;
+		prompt += `\n\n${formatHarnessStateForPrompt(harnessState, {
+			includeIpythonExamples: hasIpython,
+			includeShellExamples: hasBash,
+			includeRefineExamples: hasIpython && hasRefineSkill,
+			allowRecursion: allowRecursion ?? true,
+		})}`;
 	}
 
 	const guidelines = formatPromptGuidelines(promptGuidelines);

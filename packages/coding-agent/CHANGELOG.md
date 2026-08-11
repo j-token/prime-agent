@@ -20,6 +20,7 @@
 - Added an error message when a settings change cannot be written to disk, so a setting is never silently dropped.
 - Added a `/settings` **Sub-agents** toggle that enables or disables recursion for the current chat and saves the new `rlmMaxDepth` default to the selected settings scope.
 - Changed bare `/btw` and `/side` to open a selector of the current chat's side-question threads, with `x` clearing the history, instead of printing a usage warning.
+- Changed the system prompt to drop sub-agent instructions and hide subagent harness specs when recursion is disabled, so a chat with sub-agents off is not told to spawn them.
 
 ## [0.7.1] - 2026-08-07
 
